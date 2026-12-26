@@ -17,7 +17,7 @@ class FakeLLM:
     def __init__(self, *replies):
         self.replies, self.sent = list(replies), []
 
-    def chat(self, messages, tools=None):
+    def chat(self, messages, tools=None, temperature=0):
         self.sent.append((messages, tools))
         reply = self.replies.pop(0)
         return reply if isinstance(reply, dict) else {"content": reply}

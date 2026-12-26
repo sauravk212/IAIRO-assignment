@@ -47,7 +47,10 @@ POST /chat -> agent loop <-> Ollama (local model)
 | `app/llm.py` | Ollama client and recovery of malformed tool calls |
 | `app/data.py`, `app/store.py`, `app/main.py` | Data loading, SQLite, HTTP |
 
-No agent framework: the loop is about 70 lines, and owning it makes each failure path visible.
+I ran the transcript and demo in a 4-core, 16 GB GitHub Codespace (CPU only) because my connection could not download the
+model. The same `docker compose up` command runs on a laptop.
+
+No agent framework: the loop is under 100 lines, and owning it makes each failure path visible.
 
 ### The loop
 
@@ -64,9 +67,10 @@ No agent framework: the loop is about 70 lines, and owning it makes each failure
 | Unknown tool | Error naming the closest match and all tools |
 | Wrong arguments | Validated by pydantic; the error lists the allowed arguments |
 | Same call repeated | Not run again; the next step has no tools |
-| Answers without the tool it needed | One reminder |
+| Answers without the tool it needed | One reminder. If it still will not read the SOP, the agent fetches it, marked `"started_by": "agent"` |
 | Invented number or ID | Sent back once, then replaced by the tool summaries |
-| Says it created or deleted something it did not | Same |
+| Repeats a rejected answer | The draft is not shown back to it, and the retry runs at temperature 0.4 |
+| Says it created, deleted or notified when it did not | Same |
 
 ### Tools
 
@@ -130,6 +134,7 @@ I did not add an exemption that the SOP does not contain. The SOP owner should d
 - Work-order intent uses English patterns. Unusual phrasing gets a request to confirm.
 - "Today" is fixed at 13 December 2026, the last day of data.
 - Readings below the 6.0 °C normal range are not flagged, because the SOP gives no action for them.
+- It cannot notify anyone. It tells the operator who to contact.
 - There is no authentication, and one model instance handles one request at a time.
 
 ## With another day
@@ -142,8 +147,18 @@ I did not add an exemption that the SOP does not contain. The SOP owner should d
 ## How AI tools were used
 
 Claude (Anthropic) wrote the first version of the code, tests and this README from the brief and the starter kit.
-It tested the service against a scripted stand-in for the model, not a real one.
+It tested the service against a scripted stand-in for the model. I then ran it with the real model, and Claude fixed
+the failures from my service log.
 
-<!-- TODO before submitting: say in your own words what you reviewed, changed and verified. -->
+The first real run got 7 of the 10 sample queries right. What went wrong, now covered by tests named `test_real_run_*`:
+
+- **Query 3:** the model subtracted 9.0 from 11.2 itself, so the number check rejected its answer. The tool now
+  returns the difference.
+- **Query 4:** it described the SOP without reading it and invented a "more than 3 hours" condition. The number check
+  stopped that answer. Now the SOP is always read first.
+- **Query 5:** it passed the full team name to a field that did not accept it, and gave up. The tool now ignores
+  details that it fills in itself.
+- **Query 5, second run:** the order was created, but the answer said the facility manager "has been notified". Nothing
+  here sends messages. Such claims are now rejected, and the tool says who still has to be contacted.
 
 The time log is in [TIMELOG.md](TIMELOG.md).

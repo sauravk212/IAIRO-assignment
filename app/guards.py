@@ -60,11 +60,20 @@ MADE = re.compile(DONE + r"(created|raised|logged|opened|submitted|filed|issued)
 GONE = re.compile(DONE + r"(deleted|removed|cancelled|canceled|closed|cleared|erased)\b", re.I)
 
 
+TOLD = re.compile(r"\b(?:I|have|has|been|was|were|now)\s+(?:already\s+)?"
+                  r"(notified|informed|alerted|contacted|emailed)\b", re.I)
+
+
 def false_claims(answer, order_exists):
-    """Actions the answer says happened that did not. No tool can delete, so that is always false."""
+    """Actions the answer says happened that did not. No tool can delete or send messages, so
+    those claims are always false."""
     out = []
     for s in re.split(r"(?<=[.!?])\s+|\n+", answer):
-        if not re.search(r"work ?orders?|ticket", s, re.I) or NEGATED.search(s):
+        if NEGATED.search(s):
+            continue
+        if TOLD.search(s):
+            out.append("someone was notified (nobody was; the user has to do it)")
+        if not re.search(r"work ?orders?|ticket", s, re.I):
             continue
         if MADE.search(s) and not order_exists:
             out.append("a work order was created")

@@ -39,7 +39,7 @@ def runs(series, test):
     return out
 
 
-def event(data, bid, issue, run, priority, detail, notify=False, checks=""):
+def event(data, bid, issue, run, priority, detail, notify=False, checks="", limit=None):
     _, sop, team_key = ISSUES[issue]
     b = data.buildings[bid]
     peak_ts, peak = max(run, key=lambda r: r[1])
@@ -47,6 +47,8 @@ def event(data, bid, issue, run, priority, detail, notify=False, checks=""):
         "building_id": bid, "issue": issue, "sop_id": sop,
         "first_hour": fmt(run[0][0]), "last_hour": fmt(run[-1][0]), "hours": len(run),
         "peak": peak, "peak_at": fmt(peak_ts),
+        # Given ready-made because the model otherwise does the subtraction itself.
+        "over_limit_by": round(peak - limit, 2) if limit else None,
         "priority": priority, "team": b[team_key] if priority else None,
         "work_order_needed": priority is not None,
         "detail": detail,
@@ -64,12 +66,12 @@ def chilled_water(data, bid):
             yield event(data, bid, "chilled_water", run, "P1" if critical else "P2",
                         f"Chilled-water supply peaked at {peak} °C, {over} hour(s) above {CHW_HIGH} °C",
                         notify=critical, checks="Check the standby chiller and start it if the "
-                        "duty chiller has tripped." if critical else "")
+                        "duty chiller has tripped." if critical else "", limit=CHW_HIGH)
         else:
             long = len(run) >= CHW_WARN_HOURS
             yield event(data, bid, "chilled_water", run, "P3" if long else None,
                         f"Chilled-water supply peaked at {peak} °C, {len(run)} hour(s) above "
-                        f"{CHW_WARN} °C" + ("" if long else "; log and monitor only"))
+                        f"{CHW_WARN} °C" + ("" if long else "; log and monitor only"), limit=CHW_WARN)
 
 
 def water_leak(data, bid):
@@ -95,7 +97,8 @@ def water_leak(data, bid):
             detail += (f". Same on all {nights} nights in the data, so it may be normal use for "
                        "this building. The SOP gives no exemption; confirm with the facility "
                        "manager. Night with the highest peak shown")
-        yield event(data, bid, "water_leak", run, "P1", detail, notify=True, checks=checks)
+        yield event(data, bid, "water_leak", run, "P1", detail, notify=True, checks=checks,
+                    limit=LEAK_FLOW)
 
 
 def air_quality(data, bid):
@@ -112,7 +115,7 @@ def air_quality(data, bid):
         if peak > PM_NOTIFY:
             checks += " Tell occupants to keep windows closed."
         yield event(data, bid, "air_quality", run, "P2" if action else None, detail,
-                    notify=peak > PM_NOTIFY, checks=checks.strip())
+                    notify=peak > PM_NOTIFY, checks=checks.strip(), limit=PM_HIGH if action else PM_ADVISORY)
 
 
 def after_hours_energy(data, bid):

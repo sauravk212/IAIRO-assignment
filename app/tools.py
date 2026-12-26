@@ -45,8 +45,9 @@ class FindProblems(Args):
 
 
 class SearchSops(Args):
-    """Find the standard operating procedure (SOP) for a topic and return its text."""
-    query: str = Field(description="Topic, e.g. 'high chilled water temperature'")
+    """Read a standard operating procedure (SOP). The only source for what an SOP says or tells staff
+    to do. Always call it for such questions, even if an SOP ID was already mentioned."""
+    query: str = Field(description="Topic or SOP ID, e.g. 'high chilled water temperature'")
 
 
 class CreateWorkOrder(Args):
@@ -117,6 +118,8 @@ class Tools:
                 return False, self._err("Arguments were not valid JSON.")
         if not isinstance(arguments, dict):
             return False, self._err("Arguments must be a JSON object.")
+        if name == "create_work_order":
+            arguments = self._tidy_work_order(arguments)
         # Small models often send "" or "null" for an optional argument they mean to omit.
         cleaned = {k: v for k, v in arguments.items() if v not in (None, "", "null", "None")}
         try:
@@ -131,6 +134,19 @@ class Tools:
             return True, getattr(self, name)(args)
         except ToolError as e:
             return False, self._err(str(e))
+
+    @staticmethod
+    def _tidy_work_order(arguments):
+        """The model likes to repeat the priority and team it just read. For an SOP issue both come
+        from the rule, so ignore them. For 'other', accept a team name such as HVAC-Critical."""
+        out = dict(arguments)
+        if out.get("issue") in ISSUES:
+            for key in ("priority", "team", "description"):
+                out.pop(key, None)
+        team = str(out.get("team") or "").lower()
+        if team.startswith(("hvac", "pl")):
+            out["team"] = "hvac" if team.startswith("hvac") else "plumbing"
+        return out
 
     @staticmethod
     def _err(text):
@@ -208,7 +224,7 @@ class Tools:
 
     def create_work_order(self, a, session_id):
         bid = self.data.resolve(a.building)
-        b = self.data.buildings[bid]
+        b, todo = self.data.buildings[bid], ""
         if a.issue == "other":
             if not (a.priority and a.team and a.description):
                 raise ToolError("Issue 'other' needs priority, team and description. Ask the user for "
@@ -229,14 +245,15 @@ class Tools:
             text = f"{b['name']}: {e['detail']}. Window {e['first_hour']} to {e['last_hour']} IST. {e['checks']}"
             if e["notify"]:
                 text += f" Notify facility manager {e['notify']}."
+                todo = f" Nobody has been notified yet: the user must contact {e['notify']} themselves."
             fields = dict(sop_id=e["sop_id"], priority=e["priority"], description=text)
         order, created = self.store.create_work_order(
             key, session_id=session_id, building_id=bid, issue=a.issue, team=team, **fields)
         order.pop("session_id")
         verb = "Created" if created else "Already exists, no duplicate made:"
-        return {"created": created, "work_order": order, "summary":
+        return {"created": created, "work_order": order, **({"still_to_do": todo.strip()} if todo else {}), "summary":
                 f"{verb} {order['work_order_id']}, {order['priority']}, assigned to {order['team']}. "
-                f"{order['description']}"}
+                f"{order['description']}{todo}"}
 
     def list_work_orders(self, a):
         orders = self.store.work_orders()

@@ -133,3 +133,48 @@ def test_sessions_are_separate(agent_with):
     a.run("one", "Any chilled water problem at D1?")
     a.run("two", "Hi")
     assert "11.2" not in json.dumps(a.llm.sent[-1][0])
+
+
+# The next four replay what qwen3:4b really did on the first full run of the sample queries.
+def test_real_run_q3_difference_is_grounded(agent_with):
+    text = ("Yes, there was an issue with the chilled water at GIFT-D1 (Data Centre) during the week of 7 December. The "
+            "supply temperature peaked at 11.2 °C on 12 December at 16:00, which is 2.2 °C above the SOP limit of 9.0 °C, "
+            "for 4 hours (14:00 to 17:00). A P1 work order is required for the HVAC-Critical team.")
+    r = agent_with(call("find_problems", **CHW), text).run("s", "Was anything wrong with the chilled water at the data "
+                                                           "centre during the week of 7 December?")
+    assert r["answer"] == text
+
+
+def test_real_run_q4_sop_is_fetched_when_the_model_will_not(agent_with):
+    invented = "SOP-H02 says that above 9.0 °C for more than 3 hours a P1 must be issued to HVAC-Critical."
+    a = agent_with(call("find_problems", **CHW), FOUND, invented, invented,
+                   "SOP-H02 says to raise a P1 to HVAC-Critical, notify the facility manager and check the standby chiller.")
+    a.run("s", "Was anything wrong with the chilled water at the data centre?")
+    r = a.run("s", "What does our SOP say we should do about it?")
+    [c] = r["tool_calls"]
+    assert (c["name"], c["arguments"], c["started_by"]) == ("search_sops", {"query": "SOP-H02"}, "agent")
+    assert "standby chiller" in r["answer"] and r["answer_from_model"]
+
+
+def test_real_run_q5_extra_team_and_priority_are_ignored(agent_with, store):
+    a = agent_with(call("find_problems", **CHW), FOUND,
+                   call("create_work_order", **CHW, date="2026-12-12", priority="P1", team="HVAC-Critical",
+                        description="2.2 above"), "Work order WO-0001 is raised, P1, to HVAC-Critical.")
+    a.run("s", "Was anything wrong with the chilled water at the data centre?")
+    r = a.run("s", "OK, go ahead and raise the work order.")
+    assert "WO-0001" in r["answer"] and store.work_orders()[0]["team"] == "HVAC-Critical"
+
+
+def test_real_run_q8_unknown_building_is_named_as_such(agent_with):
+    a = agent_with("I cannot find PM2.5 readings for GIFT-X9 on 9 December 2026.", "GIFT-X9 does not exist.")
+    assert a.run("s", "What was the PM2.5 reading at GIFT-X9 on 9 December?")["answer"] == "GIFT-X9 does not exist."
+    assert "There is no building GIFT-X9" in a.llm.sent[-1][0][-1]["content"]
+
+
+def test_real_run_q5_nobody_was_notified(agent_with):
+    claim = "Work order WO-0001 is raised. Facility manager Vikram Desai has been notified."
+    honest = "Work order WO-0001 is raised. Please notify Vikram Desai, the facility manager."
+    a = agent_with(call("create_work_order", **CHW), claim, honest)
+    r = a.run("s", "Raise a work order for the chilled water fault at GIFT-D1")
+    assert r["answer"] == honest and "contact Vikram Desai themselves" in r["tool_calls"][0]["summary"]
+    assert not guards.false_claims("The facility manager must be notified immediately.", True)

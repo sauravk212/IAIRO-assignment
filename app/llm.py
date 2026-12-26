@@ -16,11 +16,11 @@ class Ollama:
     def __init__(self, url=None, model=None):
         self.url, self.model = url or config.OLLAMA_URL, model or config.MODEL
 
-    def _body(self, messages, **extra):
+    def _body(self, messages, temperature=0, **extra):
         # num_ctx must be the same on every call, or Ollama reloads the model.
         return {"model": self.model, "messages": messages, "stream": False, "keep_alive": -1,
                 "options": {"num_ctx": config.NUM_CTX, "num_predict": config.MAX_OUTPUT_TOKENS,
-                            "temperature": 0, "seed": 7}, **extra}
+                            "temperature": temperature, "seed": 7}, **extra}
 
     def _post(self, body):
         try:
@@ -31,9 +31,9 @@ class Ollama:
             detail = e.response.text[:200] if isinstance(e, httpx.HTTPStatusError) else str(e)
             raise ModelUnavailable(f"{type(e).__name__}: {detail}") from e
 
-    def chat(self, messages, tools=None):
+    def chat(self, messages, tools=None, temperature=0):
         """One model call. Returns the assistant message dict."""
-        return self._post(self._body(messages, **({"tools": tools} if tools else {})))["message"]
+        return self._post(self._body(messages, temperature, **({"tools": tools} if tools else {})))["message"]
 
     def warm_up(self):
         self._post(self._body([]))  # an empty chat loads the model into memory
